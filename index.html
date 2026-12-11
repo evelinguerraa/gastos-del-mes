@@ -198,7 +198,7 @@ async function conectar(user){
       if(pend&&row.version===version){pendiente=true;subir()}
       else adoptar(row,pend?'Había cambios hechos en el otro aparato: se actualizó.':'');
     }else if(!otro&&tieneDatos(S)&&tieneDatos(row.data)){eleccion=row;render();estado('ok');return}
-    else if(!otro&&tieneDatos(S)){version=row.version;pendiente=true;subir()}
+    else if(!otro&&!tieneDatos(row.data)){version=row.version;pendiente=true;subir()}
     else adoptar(row);
     ponerLocal('-user',user.id);estado(pendiente?'sync':'ok');escuchar();
   }catch(e){estado('off');setTimeout(()=>{if(usuario===user)conectar(user)},15000)}
