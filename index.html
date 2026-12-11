@@ -79,17 +79,36 @@ h2 small{font-weight:500;color:var(--mut);font-size:14px}
 .toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:15px;opacity:0;pointer-events:none;transition:opacity .25s;max-width:90vw}
 .toast.on{opacity:1}
 .note{font-size:13px;color:var(--mut);text-align:center;margin-top:22px}
+.sync{font-size:13px;text-align:center;padding:6px 10px;border-radius:10px;margin-bottom:8px;background:light-dark(#fde8e3,#3a1f1a);color:var(--ink)}
+.login .lt{font-size:32px;font-weight:700;line-height:1.1;margin:4px 0 8px}.login .hero p{margin:0;opacity:.9}
+.login label{font-size:14px;font-weight:600;margin-top:4px;display:block}
+.lmsg{min-height:1.5em;margin:4px 0;font-size:15px}
+.pie button{min-height:36px;margin-left:6px;font-size:13px}
 @media(prefers-reduced-motion:reduce){.bar i,.toast{transition:none}}
 </style>
 </head>
 <body>
-<div class="wrap">
+<div class="wrap" id="app">
+  <div class="sync" id="sync" hidden></div>
   <div class="mes"><button id="prev" aria-label="Mes anterior">‹</button><h1 id="mesT">Gastos del mes</h1><button id="next" aria-label="Mes siguiente">›</button></div>
   <div class="chips" id="chips"></div>
   <div id="main"></div>
-  <p class="note">Todo queda guardado en este celular.</p>
+  <p class="note" id="pie">Todo queda guardado en este aparato.</p>
+</div>
+<div class="wrap login" id="login" hidden>
+  <div class="hero"><div class="lab">Gastos del mes</div><div class="lt">Entrá con tu mail</div><p>Así ves lo mismo en la compu y en el celular. Lo que cargues en uno aparece en el otro.</p></div>
+  <form id="lf" class="add" novalidate>
+    <label for="lmail">Tu mail</label><input id="lmail" type="email" autocomplete="email" inputmode="email" required>
+    <div id="lpassbox"><label for="lpass">Contraseña</label><input id="lpass" type="password" autocomplete="current-password" minlength="6" required></div>
+    <button class="okb" id="lentrar" type="submit">Entrar</button>
+    <button id="lcrear" type="button">Es mi primera vez: crear mi cuenta</button>
+    <button class="ghost" id="lolvido" type="button">Me olvidé la contraseña</button>
+    <p class="lmsg" id="lmsg" role="status"></p>
+    <button class="ghost" id="lsin" type="button">Ahora no, usar solo en este aparato</button>
+  </form>
 </div>
 <div class="toast" id="toast" role="status"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
 <script>
 {
 const KEY='gastos-eve-v1';
@@ -108,8 +127,7 @@ function inicial(){
     {id:uid(),nombre:'Mi plata',gastos:['Pilates','Lore Beltrán','Ornella','Lucero'].map(g)}
   ],meses:{},mig1:true};
 }
-let S=null;
-try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){}
+function normalizar(S){
 if(!S||!Array.isArray(S.carpetas)||!S.carpetas.length)S=inicial();
 S.meses=S.meses||{};
 // Una sola vez: pasa Pilates y las deudas de "Sueldo de mi marido" a "Mi plata", con sus pagos y montos.
@@ -122,9 +140,129 @@ if(!S.mig1){
       const n=M[a.id]=M[a.id]||{ingresos:[],montos:{},pagos:{}};
       for(const g of mover){if(m.pagos[g.id]){n.pagos[g.id]=m.pagos[g.id];delete m.pagos[g.id]}if(m.montos[g.id]!=null){n.montos[g.id]=m.montos[g.id];delete m.montos[g.id]}}}
   }
-  S.mig1=true;try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
+  S.mig1=true;
 }
-const guardar=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){aviso('No se pudo guardar')}};
+return S;
+}
+const leerLocal=k=>{try{return localStorage.getItem(KEY+k)}catch(e){return null}};
+const ponerLocal=(k,v)=>{try{v==null?localStorage.removeItem(KEY+k):localStorage.setItem(KEY+k,v)}catch(e){}};
+let S=null;
+try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){}
+S=normalizar(S);
+
+// ---- Nube (Supabase, proyecto RedesEve, tabla gastos_estado: una fila por persona con todo su estado) ----
+const SB_URL='https://thlxwwkcmxqxkmrllubn.supabase.co',SB_KEY='sb_publishable_BRvKCo_cnNDzJKU84vt6ZQ_5pBubcWR';
+let sb=null;try{sb=window.supabase.createClient(SB_URL,SB_KEY)}catch(e){}
+let usuario=null,version=+leerLocal('-ver')||0,subiendo=false,pendiente=false,timer=null,espera=null,eleccion=null,canal=null;
+const local=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){aviso('No se pudo guardar')}ponerLocal('-ver',String(version))};
+const guardar=()=>{local();if(usuario){pendiente=true;ponerLocal('-pend',usuario.id);clearTimeout(timer);timer=setTimeout(subir,500)}};
+const tieneDatos=x=>!!x&&Object.values(x.meses||{}).some(M=>Object.values(M).some(m=>(m.ingresos||[]).length||Object.keys(m.pagos||{}).length||(m.diarios||[]).length))
+  ||!!x&&(x.carpetas||[]).some(c=>c.gastos.some(g=>g.monto>0));
+function estado(e){
+  const b=document.getElementById('sync'),p=document.getElementById('pie');
+  b.hidden=e!=='off';b.textContent='Sin conexión: lo que cargues se guarda acá y se sube solo cuando vuelva internet.';
+  if(usuario){p.className='note pie';p.innerHTML=`${e==='ok'?'Guardado en la nube':e==='sync'?'Sincronizando…':'Pendiente de subir'} · ${esc(usuario.email||'')} <button class="ghost" data-a="salir">Salir</button>`}
+  else{p.className='note pie';p.innerHTML=`Guardado solo en este aparato.${sb?' <button class="ghost" data-a="conectar">Entrar con mi cuenta</button>':''}`}
+}
+async function traer(){
+  const {data,error}=await sb.from('gastos_estado').select('data,version').eq('user_id',usuario.id).maybeSingle();
+  if(error)throw error;return data;
+}
+function adoptar(row,msg){
+  S=normalizar(row.data);version=row.version;pendiente=false;ponerLocal('-pend',null);local();
+  if(sel!=='todo'&&!S.carpetas.some(c=>c.id===sel))sel=S.carpetas[0].id;
+  render();if(msg)aviso(msg);
+}
+async function subir(){
+  if(!usuario||subiendo||!pendiente)return;
+  subiendo=true;pendiente=false;estado('sync');const nv=version+1;
+  try{
+    const {data,error}=await sb.from('gastos_estado').update({data:S,version:nv,updated_at:new Date().toISOString()}).eq('user_id',usuario.id).eq('version',version).select('version');
+    if(error)throw error;
+    if(data.length){version=nv;ponerLocal('-ver',String(version));if(!pendiente)ponerLocal('-pend',null)}
+    else{const r=await traer();if(r)adoptar(r,'Había cambios hechos en el otro aparato: se actualizó. Fijate si falta lo último que cargaste.')}
+    estado(pendiente?'sync':'ok');
+  }catch(e){pendiente=true;estado('off')}
+  subiendo=false;if(pendiente){clearTimeout(timer);timer=setTimeout(subir,navigator.onLine?600:5000)}
+}
+async function conectar(user){
+  usuario=user;mostrar('app');estado('sync');
+  const previo=leerLocal('-user'),otro=previo&&previo!==user.id,pend=leerLocal('-pend')===user.id;
+  try{
+    const row=await traer();
+    if(!row){
+      if(otro)S=inicial();
+      const {error}=await sb.from('gastos_estado').insert({user_id:user.id,data:S,version:1});
+      if(error)throw error;version=1;local();
+    }else if(previo===user.id){
+      if(pend&&row.version===version){pendiente=true;subir()}
+      else adoptar(row,pend?'Había cambios hechos en el otro aparato: se actualizó.':'');
+    }else if(!otro&&tieneDatos(S)&&tieneDatos(row.data)){eleccion=row;render();estado('ok');return}
+    else if(!otro&&tieneDatos(S)){version=row.version;pendiente=true;subir()}
+    else adoptar(row);
+    ponerLocal('-user',user.id);estado(pendiente?'sync':'ok');escuchar();
+  }catch(e){estado('off');setTimeout(()=>{if(usuario===user)conectar(user)},15000)}
+}
+function escuchar(){
+  if(canal)sb.removeChannel(canal);
+  canal=sb.channel('gastos-'+usuario.id).on('postgres_changes',{event:'UPDATE',schema:'public',table:'gastos_estado',filter:'user_id=eq.'+usuario.id},p=>{
+    const r=p.new;if(!r||r.version<=version||pendiente||subiendo)return;
+    if(abierto){espera=r;return}adoptar(r);
+  }).subscribe();
+}
+async function refrescar(){
+  if(!usuario||eleccion)return;
+  if(pendiente)return subir();
+  try{const r=await traer();if(r&&r.version>version&&!pendiente){if(abierto)espera=r;else adoptar(r)}estado('ok')}catch(e){estado('off')}
+}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')refrescar()});
+addEventListener('online',refrescar);
+
+function mostrar(q){document.getElementById('app').hidden=q!=='app';document.getElementById('login').hidden=q!=='login'}
+let modoLogin='entrar';
+function pantallaLogin(m){
+  modoLogin=m||'entrar';mostrar('login');
+  const nueva=modoLogin==='nueva';
+  document.getElementById('lmail').parentNode.querySelector('label[for=lmail]').hidden=nueva;document.getElementById('lmail').hidden=nueva;
+  document.getElementById('lpass').autocomplete=nueva?'new-password':'current-password';
+  document.querySelector('label[for=lpass]').textContent=nueva?'Tu contraseña nueva (6 letras o números como mínimo)':'Contraseña';
+  document.getElementById('lentrar').textContent=nueva?'Guardar contraseña nueva':'Entrar';
+  for(const id of ['lcrear','lolvido','lsin'])document.getElementById(id).hidden=nueva;
+  document.getElementById('lmsg').textContent=nueva?'Escribí tu contraseña nueva.':'';
+}
+const lmsg=t=>{document.getElementById('lmsg').textContent=t};
+const errTxt=e=>{const m=(e&&e.message||'').toLowerCase();
+  if(m.includes('invalid login'))return 'El mail o la contraseña no coinciden. Probá de nuevo o tocá "Me olvidé la contraseña".';
+  if(m.includes('not confirmed'))return 'Todavía no confirmaste tu mail: buscá el mail que te mandamos (fijate en Spam) y tocá el link.';
+  if(m.includes('already registered'))return 'Ese mail ya tiene cuenta: poné tu contraseña y tocá Entrar.';
+  if(m.includes('password'))return 'La contraseña tiene que tener 6 letras o números como mínimo.';
+  if(m.includes('rate'))return 'Muchos intentos seguidos. Esperá unos minutos y probá de nuevo.';
+  if(m.includes('fetch')||m.includes('network'))return 'No hay conexión con internet. Probá de nuevo en un rato.';
+  return 'No se pudo: '+(e&&e.message||'error');};
+const urlApp=()=>location.origin+location.pathname;
+document.getElementById('lf').addEventListener('submit',async e=>{
+  e.preventDefault();const mail=document.getElementById('lmail').value.trim(),pass=document.getElementById('lpass').value;
+  if(modoLogin==='nueva'){if(pass.length<6)return lmsg(errTxt({message:'password'}));lmsg('Guardando…');
+    const {error}=await sb.auth.updateUser({password:pass});if(error)return lmsg(errTxt(error));aviso('Contraseña cambiada');const {data}=await sb.auth.getSession();if(data.session)conectar(data.session.user);return}
+  if(!mail||!pass)return lmsg('Poné tu mail y tu contraseña.');lmsg('Entrando…');
+  const {data,error}=await sb.auth.signInWithPassword({email:mail,password:pass});
+  if(error)return lmsg(errTxt(error));conectar(data.user);
+});
+document.getElementById('lcrear').addEventListener('click',async()=>{
+  const mail=document.getElementById('lmail').value.trim(),pass=document.getElementById('lpass').value;
+  if(!mail||pass.length<6)return lmsg('Poné tu mail y una contraseña de 6 letras o números como mínimo, y tocá de nuevo.');
+  lmsg('Creando tu cuenta…');
+  const {data,error}=await sb.auth.signUp({email:mail,password:pass,options:{emailRedirectTo:urlApp()}});
+  if(error)return lmsg(errTxt(error));
+  if(data.session)return conectar(data.user);
+  lmsg('¡Listo! Te mandamos un mail a '+mail+'. Abrilo, tocá el link para confirmar y después volvé acá y tocá Entrar. Si no lo ves, fijate en Spam.');
+});
+document.getElementById('lolvido').addEventListener('click',async()=>{
+  const mail=document.getElementById('lmail').value.trim();if(!mail)return lmsg('Poné tu mail arriba y tocá de nuevo "Me olvidé la contraseña".');
+  lmsg('Mandando…');const {error}=await sb.auth.resetPasswordForEmail(mail,{redirectTo:urlApp()});
+  lmsg(error?errTxt(error):'Te mandamos un mail con un link para poner una contraseña nueva.');
+});
+document.getElementById('lsin').addEventListener('click',()=>{mostrar('app');estado('local');render()});
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
 
 const cur=new Date();cur.setDate(1);
@@ -167,6 +305,9 @@ function render(){
     +(S.carpetas.length>1?`<button data-sel="todo" class="${sel==='todo'?'on':''}">Todo junto</button>`:'')
     +`<button data-a="nuevaCarp">+ Carpeta</button>`;
   const c=S.carpetas.find(x=>x.id===sel);
+  if(eleccion){$('main').innerHTML=`<section class="hero"><div class="lab">Una cosa antes de seguir</div><div class="lt" style="font-size:24px;font-weight:700;margin:6px 0">Tenés datos en este aparato y otros distintos en tu cuenta</div>
+    <p style="margin:0 0 6px;opacity:.9">¿Con cuáles te quedás? Los otros se reemplazan.</p>
+    <div class="line2 hb"><button data-a="quedoLocal">Los de este aparato</button><button data-a="quedoNube">Los de mi cuenta</button></div></section>`;return}
   $('main').innerHTML=c?vistaCarpeta(c):vistaTodo();
   const f=document.querySelector('[data-focus]');if(f){f.focus();if(f.select)f.select()}
 }
@@ -275,9 +416,16 @@ document.addEventListener('click',e=>{
   const b=e.target.closest('button');if(!b)return;
   if(b.dataset.sel){sel=b.dataset.sel;abierto=null;render();scrollTo(0,0);return}
   if(b.id==='prev'||b.id==='next'){cur.setMonth(cur.getMonth()+(b.id==='prev'?-1:1));abierto=null;render();return}
-  const f=acciones[b.dataset.a];if(!f)return;
+  const a=b.dataset.a;
+  if(a==='salir'){if(!pendiente||b.dataset.ok){sb.auth.signOut().catch(()=>{});return}b.dataset.ok=1;b.textContent='Falta subir algo: tocá de nuevo para salir igual';return}
+  if(a==='conectar'){pantallaLogin();return}
+  if(a==='quedoLocal'||a==='quedoNube'){const r=eleccion;eleccion=null;
+    if(a==='quedoNube')adoptar(r);else{version=r.version;pendiente=true;local();subir()}
+    ponerLocal('-user',usuario.id);escuchar();render();return}
+  const f=acciones[a];if(!f)return;
   f(S.carpetas.find(x=>x.id===sel),b);
   guardar();render();
+  if(!abierto&&espera){const r=espera;espera=null;if(r.version>version&&!pendiente)adoptar(r)}
 });
 document.addEventListener('keydown',e=>{
   if(e.key!=='Enter'||e.target.tagName!=='INPUT')return;
@@ -285,6 +433,16 @@ document.addEventListener('keydown',e=>{
 });
 
 render();
+(async()=>{
+  if(!sb){mostrar('app');estado('local');return}
+  sb.auth.onAuthStateChange((ev,s)=>{setTimeout(()=>{
+    if(ev==='PASSWORD_RECOVERY')pantallaLogin('nueva');
+    else if(ev==='SIGNED_IN'&&s&&!usuario&&modoLogin!=='nueva')conectar(s.user);
+    else if(ev==='SIGNED_OUT'){usuario=null;if(canal){sb.removeChannel(canal);canal=null}pendiente=false;pantallaLogin()}
+  },0)});
+  let ses=null;try{ses=(await sb.auth.getSession()).data.session}catch(e){}
+  if(ses)conectar(ses.user);else if(!location.hash.includes('access_token'))pantallaLogin();
+})();
 if('serviceWorker' in navigator&&location.protocol==='https:'){navigator.serviceWorker.register('sw.js').catch(()=>{})}
 }
 </script>
