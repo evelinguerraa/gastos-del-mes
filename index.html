@@ -161,7 +161,7 @@ const tieneDatos=x=>!!x&&Object.values(x.meses||{}).some(M=>Object.values(M).som
 function estado(e){
   const b=document.getElementById('sync'),p=document.getElementById('pie');
   b.hidden=e!=='off';b.textContent='Sin conexión: lo que cargues se guarda acá y se sube solo cuando vuelva internet.';
-  if(usuario){p.className='note pie';p.innerHTML=`${e==='ok'?'Guardado en la nube':e==='sync'?'Sincronizando…':'Pendiente de subir'} · ${esc(usuario.email||'')} <button class="ghost" data-a="salir">Salir</button>`}
+  if(usuario){p.className='note pie';p.innerHTML=`${e==='ok'?'Guardado en la nube':e==='sync'?'Sincronizando…':'Pendiente de subir'} · ${esc(usuario.email||'')} <button class="ghost" data-a="salir">Salir</button>${esAdmin()?' <button class="ghost" data-a="admin">Administrar usuarios</button>':''}`}
   else{p.className='note pie';p.innerHTML=`Guardado solo en este aparato.${sb?' <button class="ghost" data-a="conectar">Entrar con mi cuenta</button>':''}`}
 }
 async function traer(){
@@ -215,6 +215,38 @@ async function refrescar(){
   if(pendiente)return subir();
   try{const r=await traer();if(r&&r.version>version&&!pendiente){if(abierto)espera=r;else adoptar(r)}estado('ok')}catch(e){estado('off')}
 }
+// ---- Superadmin: solo maneja usuarios (la base de datos vuelve a chequear que sea el admin) ----
+const ADMIN='evelinguerra.aspire+admin@gmail.com';
+const esAdmin=()=>!!usuario&&(usuario.email||'').toLowerCase()===ADMIN;
+let admin=null;
+const fecha=t=>t?new Date(t).toLocaleDateString('es-AR',{day:'numeric',month:'short',year:'numeric'}):'nunca';
+function vistaAdmin(){
+  const l=admin.lista;
+  let h=`<section class="hero"><div class="lab">Administrar usuarios</div><div class="lt" style="font-size:26px;font-weight:700;margin:6px 0">${l?l.length+(l.length===1?' persona':' personas'):'Usuarios'}</div>
+  <p style="margin:0;opacity:.9">Ves quién usa la app y podés pausar o borrar cuentas. Los gastos de cada persona no se ven acá.</p>
+  <div class="line2 hb"><button data-a="adminSalir">Volver a mis gastos</button></div></section>`;
+  if(admin.msg)h+=`<p class="lmsg">${esc(admin.msg)}</p>`;
+  if(l)h+=`<div class="list">`+l.map(u=>{const yo=u.id===usuario.id;
+    return `<div class="row"><div class="top"><span class="n">${esc(u.email||'(sin mail)')}${yo?' (vos)':''}</span><span class="m" style="color:${u.bloqueado?'var(--acc)':'var(--ok)'}">${u.bloqueado?'Pausada':u.confirmado?'Activa':'Sin confirmar'}</span></div>
+    <div class="sub">Se registró: ${fecha(u.creado)} · Último ingreso: ${fecha(u.ultimo_ingreso)}${u.usa_app?'':' · todavía no cargó nada'}</div>
+    ${yo?'':`<div class="line2" style="margin-top:8px">${u.bloqueado?`<button data-a="adDesbloq" data-id="${u.id}">Reactivar</button>`:`<button data-a="adBloq" data-id="${u.id}">Pausar</button>`}
+      <button class="danger" data-a="adBorrar" data-id="${u.id}">${admin.seguro===u.id?'Tocá de nuevo: se borra con todos sus gastos':'Borrar'}</button></div>`}</div>`}).join('')+`</div>`;
+  return h;
+}
+async function cargarAdmin(){
+  const {data,error}=await sb.rpc('gastos_admin_usuarios');
+  if(!admin)return;
+  if(error){admin.msg=/administrador|permission/i.test(error.message)?'Esta cuenta no es la de administrador, o todavía no confirmaste su mail.':errTxt(error)}
+  else{admin.lista=data;admin.msg=''}
+  render();
+}
+async function accionAdmin(a,id){
+  if(a==='adBorrar'&&admin.seguro!==id){admin.seguro=id;render();return}
+  admin.seguro=null;admin.msg='Un momento…';render();
+  const {error}=a==='adBorrar'?await sb.rpc('gastos_admin_borrar',{p_id:id}):await sb.rpc('gastos_admin_bloquear',{p_id:id,p_bloquear:a==='adBloq'});
+  if(error){admin.msg=errTxt(error);render();return}
+  aviso(a==='adBorrar'?'Cuenta borrada':a==='adBloq'?'Cuenta pausada':'Cuenta reactivada');cargarAdmin();
+}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')refrescar()});
 addEventListener('online',refrescar);
 
@@ -236,6 +268,7 @@ const errTxt=e=>{const m=(e&&e.message||'').toLowerCase();
   if(m.includes('not confirmed'))return 'Todavía no confirmaste tu mail: buscá el mail que te mandamos (fijate en Spam) y tocá el link.';
   if(m.includes('already registered'))return 'Ese mail ya tiene cuenta: poné tu contraseña y tocá Entrar.';
   if(m.includes('password'))return 'La contraseña tiene que tener 6 letras o números como mínimo.';
+  if(m.includes('banned'))return 'Tu cuenta está pausada. Hablá con quien te pasó la app.';
   if(m.includes('rate'))return 'Muchos intentos seguidos. Esperá unos minutos y probá de nuevo.';
   if(m.includes('fetch')||m.includes('network'))return 'No hay conexión con internet. Probá de nuevo en un rato.';
   return 'No se pudo: '+(e&&e.message||'error');};
@@ -305,6 +338,7 @@ function render(){
     +(S.carpetas.length>1?`<button data-sel="todo" class="${sel==='todo'?'on':''}">Todo junto</button>`:'')
     +`<button data-a="nuevaCarp">+ Carpeta</button>`;
   const c=S.carpetas.find(x=>x.id===sel);
+  if(admin){$('main').innerHTML=vistaAdmin();return}
   if(eleccion){$('main').innerHTML=`<section class="hero"><div class="lab">Una cosa antes de seguir</div><div class="lt" style="font-size:24px;font-weight:700;margin:6px 0">Tenés datos en este aparato y otros distintos en tu cuenta</div>
     <p style="margin:0 0 6px;opacity:.9">¿Con cuáles te quedás? Los otros se reemplazan.</p>
     <div class="line2 hb"><button data-a="quedoLocal">Los de este aparato</button><button data-a="quedoNube">Los de mi cuenta</button></div></section>`;return}
@@ -414,11 +448,14 @@ const acciones={
 
 document.addEventListener('click',e=>{
   const b=e.target.closest('button');if(!b)return;
-  if(b.dataset.sel){sel=b.dataset.sel;abierto=null;render();scrollTo(0,0);return}
+  if(b.dataset.sel){sel=b.dataset.sel;abierto=null;admin=null;render();scrollTo(0,0);return}
   if(b.id==='prev'||b.id==='next'){cur.setMonth(cur.getMonth()+(b.id==='prev'?-1:1));abierto=null;render();return}
   const a=b.dataset.a;
   if(a==='salir'){if(!pendiente||b.dataset.ok){sb.auth.signOut().catch(()=>{});return}b.dataset.ok=1;b.textContent='Falta subir algo: tocá de nuevo para salir igual';return}
   if(a==='conectar'){pantallaLogin();return}
+  if(a==='admin'){admin={lista:null,msg:'Cargando…',seguro:null};render();scrollTo(0,0);cargarAdmin();return}
+  if(a==='adminSalir'){admin=null;render();return}
+  if(a==='adBloq'||a==='adDesbloq'||a==='adBorrar'){accionAdmin(a,b.dataset.id);return}
   if(a==='quedoLocal'||a==='quedoNube'){const r=eleccion;eleccion=null;
     if(a==='quedoNube')adoptar(r);else{version=r.version;pendiente=true;local();subir()}
     ponerLocal('-user',usuario.id);escuchar();render();return}
@@ -438,7 +475,7 @@ render();
   sb.auth.onAuthStateChange((ev,s)=>{setTimeout(()=>{
     if(ev==='PASSWORD_RECOVERY')pantallaLogin('nueva');
     else if(ev==='SIGNED_IN'&&s&&!usuario&&modoLogin!=='nueva')conectar(s.user);
-    else if(ev==='SIGNED_OUT'){usuario=null;if(canal){sb.removeChannel(canal);canal=null}pendiente=false;pantallaLogin()}
+    else if(ev==='SIGNED_OUT'){usuario=null;admin=null;if(canal){sb.removeChannel(canal);canal=null}pendiente=false;pantallaLogin()}
   },0)});
   let ses=null;try{ses=(await sb.auth.getSession()).data.session}catch(e){}
   if(ses)conectar(ses.user);else if(!location.hash.includes('access_token'))pantallaLogin();
