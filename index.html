@@ -90,7 +90,7 @@ h2 small{font-weight:500;color:var(--mut);font-size:14px}
 <body>
 <div class="wrap" id="app">
   <div class="sync" id="sync" hidden></div>
-  <div class="mes"><button id="prev" aria-label="Mes anterior">‹</button><h1 id="mesT">Gastos del mes</h1><button id="next" aria-label="Mes siguiente">›</button></div>
+  <div class="mes" id="mesBar"><button id="prev" aria-label="Mes anterior">‹</button><h1 id="mesT">Gastos del mes</h1><button id="next" aria-label="Mes siguiente">›</button></div>
   <div class="chips" id="chips"></div>
   <div id="main"></div>
   <p class="note" id="pie">Todo queda guardado en este aparato.</p>
@@ -161,7 +161,7 @@ const tieneDatos=x=>!!x&&Object.values(x.meses||{}).some(M=>Object.values(M).som
 function estado(e){
   const b=document.getElementById('sync'),p=document.getElementById('pie');
   b.hidden=e!=='off';b.textContent='Sin conexión: lo que cargues se guarda acá y se sube solo cuando vuelva internet.';
-  if(usuario){p.className='note pie';p.innerHTML=`${e==='ok'?'Guardado en la nube':e==='sync'?'Sincronizando…':'Pendiente de subir'} · ${esc(usuario.email||'')} <button class="ghost" data-a="salir">Salir</button>${esAdmin()?' <button class="ghost" data-a="admin">Administrar usuarios</button>':''}`}
+  if(usuario){p.className='note pie';p.innerHTML=`${esAdmin()?'Administrador':e==='ok'?'Guardado en la nube':e==='sync'?'Sincronizando…':'Pendiente de subir'} · ${esc(usuario.email||'')} <button class="ghost" data-a="salir">Salir</button>`}
   else{p.className='note pie';p.innerHTML=`Guardado solo en este aparato.${sb?' <button class="ghost" data-a="conectar">Entrar con mi cuenta</button>':''}`}
 }
 async function traer(){
@@ -227,7 +227,7 @@ function vistaAdmin(){
   const l=admin.lista;
   let h=`<section class="hero"><div class="lab">Administrar usuarios</div><div class="lt" style="font-size:26px;font-weight:700;margin:6px 0">${l?l.length+(l.length===1?' persona':' personas'):'Usuarios'}</div>
   <p style="margin:0;opacity:.9">Ves quién usa la app y podés pausar o borrar cuentas. Los gastos de cada persona no se ven acá.</p>
-  <div class="line2 hb"><button data-a="adminSalir">Volver a mis gastos</button></div></section>`;
+  <div class="line2 hb"><button data-a="admin">Actualizar la lista</button></div></section>`;
   if(admin.msg)h+=`<p class="lmsg">${esc(admin.msg)}</p>`;
   if(l)h+=`<div class="list">`+l.map(u=>{const yo=u.id===usuario.id;
     return `<div class="row"><div class="top"><span class="n">${esc(u.email||'(sin mail)')}${yo?' (vos)':''}</span><span class="m" style="color:${u.bloqueado?'var(--acc)':'var(--ok)'}">${u.bloqueado?'Pausada':u.confirmado?'Activa':'Sin confirmar'}</span></div>
@@ -341,7 +341,7 @@ function render(){
     +(S.carpetas.length>1?`<button data-sel="todo" class="${sel==='todo'?'on':''}">Todo junto</button>`:'')
     +`<button data-a="nuevaCarp">+ Carpeta</button>`;
   const c=S.carpetas.find(x=>x.id===sel);
-  if(admin){$('main').innerHTML=vistaAdmin();return}
+  {const ad=esAdmin();$('mesBar').hidden=ad;$('chips').hidden=ad;if(ad&&!admin){admin={lista:null,msg:'Cargando…',seguro:null};cargarAdmin()}if(ad){$('main').innerHTML=vistaAdmin();return}}
   if(eleccion){$('main').innerHTML=`<section class="hero"><div class="lab">Una cosa antes de seguir</div><div class="lt" style="font-size:24px;font-weight:700;margin:6px 0">Tenés datos en este aparato y otros distintos en tu cuenta</div>
     <p style="margin:0 0 6px;opacity:.9">¿Con cuáles te quedás? Los otros se reemplazan.</p>
     <div class="line2 hb"><button data-a="quedoLocal">Los de este aparato</button><button data-a="quedoNube">Los de mi cuenta</button></div></section>`;return}
@@ -457,7 +457,6 @@ document.addEventListener('click',e=>{
   if(a==='salir'){if(!pendiente||b.dataset.ok){sb.auth.signOut().catch(()=>{});return}b.dataset.ok=1;b.textContent='Falta subir algo: tocá de nuevo para salir igual';return}
   if(a==='conectar'){pantallaLogin();return}
   if(a==='admin'){admin={lista:null,msg:'Cargando…',seguro:null};render();scrollTo(0,0);cargarAdmin();return}
-  if(a==='adminSalir'){admin=null;render();return}
   if(a==='adBloq'||a==='adDesbloq'||a==='adBorrar'){accionAdmin(a,b.dataset.id);return}
   if(a==='quedoLocal'||a==='quedoNube'){const r=eleccion;eleccion=null;
     if(a==='quedoNube')adoptar(r);else{version=r.version;pendiente=true;local();subir()}
