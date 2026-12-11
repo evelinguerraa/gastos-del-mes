@@ -98,14 +98,26 @@ const mesKey=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
 function inicial(){
   const g=n=>({id:uid(),nombre:n,monto:0});
   return {carpetas:[
-    {id:uid(),nombre:'Sueldo de mi marido',gastos:['Luz','Agua','Internet','Pilates','Lore Beltrán','Ornella','Lucero'].map(g)},
-    {id:uid(),nombre:'Mi plata',gastos:[]}
-  ],meses:{}};
+    {id:uid(),nombre:'Sueldo de mi marido',gastos:['Luz','Agua','Internet'].map(g)},
+    {id:uid(),nombre:'Mi plata',gastos:['Pilates','Lore Beltrán','Ornella','Lucero'].map(g)}
+  ],meses:{},mig1:true};
 }
 let S=null;
 try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){}
 if(!S||!Array.isArray(S.carpetas)||!S.carpetas.length)S=inicial();
 S.meses=S.meses||{};
+// Una sola vez: pasa Pilates y las deudas de "Sueldo de mi marido" a "Mi plata", con sus pagos y montos.
+if(!S.mig1){
+  const de=S.carpetas.find(c=>c.nombre==='Sueldo de mi marido'),a=S.carpetas.find(c=>c.nombre==='Mi plata');
+  if(de&&a){
+    const mover=de.gastos.filter(g=>['Pilates','Lore Beltrán','Ornella','Lucero'].includes(g.nombre));
+    de.gastos=de.gastos.filter(g=>!mover.includes(g));a.gastos.push(...mover);
+    for(const k in S.meses){const M=S.meses[k],m=M[de.id];if(!m)continue;
+      const n=M[a.id]=M[a.id]||{ingresos:[],montos:{},pagos:{}};
+      for(const g of mover){if(m.pagos[g.id]){n.pagos[g.id]=m.pagos[g.id];delete m.pagos[g.id]}if(m.montos[g.id]!=null){n.montos[g.id]=m.montos[g.id];delete m.montos[g.id]}}}
+  }
+  S.mig1=true;try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
+}
 const guardar=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){aviso('No se pudo guardar')}};
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
 
