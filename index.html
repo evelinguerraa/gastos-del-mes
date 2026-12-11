@@ -201,6 +201,9 @@ async function conectar(user){
     else if(!otro&&!tieneDatos(row.data)){version=row.version;pendiente=true;subir()}
     else adoptar(row);
     ponerLocal('-user',user.id);estado(pendiente?'sync':'ok');escuchar();
+    if(sel!=='todo'&&!S.carpetas.some(c=>c.id===sel))sel=S.carpetas[0].id;abierto=null;
+    if(esAdmin()&&!admin){admin={lista:null,msg:'Cargando…',seguro:null};cargarAdmin()}
+    render();
   }catch(e){estado('off');setTimeout(()=>{if(usuario===user)conectar(user)},15000)}
 }
 function escuchar(){
